@@ -14,6 +14,22 @@ defmodule LensWeb.Router do
     plug :accepts, ["json"]
   end
 
+  pipeline :webhook_ingest do
+    plug Plug.Parsers,
+      parsers: [:json, :urlencoded, :multipart],
+      pass: ["*/*"],
+      json_decoder: Jason,
+      body_reader: {LensWeb.RawBodyReader, :read_body, []}
+
+    plug Lens.Inspector.CapturePlug
+  end
+
+  scope "/webhooks", LensWeb do
+    pipe_through :webhook_ingest
+
+    post "/*path", WebhookController, :ingest
+  end
+
   scope "/", LensWeb do
     pipe_through :browser
 
