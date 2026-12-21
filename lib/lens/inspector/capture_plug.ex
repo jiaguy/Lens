@@ -26,7 +26,7 @@ defmodule Lens.Inspector.CapturePlug do
 
     headers =
       conn.req_headers
-      |> Map.new()
+      |> headers_to_map()
       |> PayloadParser.sanitize_headers()
 
     content_type =
@@ -34,7 +34,9 @@ defmodule Lens.Inspector.CapturePlug do
       |> get_req_header("content-type")
       |> List.first()
 
-    {raw_body, truncated?} = extract_raw_body(conn.private[:reversed_raw_body])
+    conn = ensure_raw_body_cached(conn)
+    raw_body = extract_raw_body(conn.private[:reversed_raw_body])
+    truncated? = conn.private[:raw_body_truncated] == true
 
     parsed_body =
       if truncated? do
@@ -105,15 +107,47 @@ defmodule Lens.Inspector.CapturePlug do
     assign(conn, :captured_request, captured_request)
   end
 
-  defp extract_raw_body(nil), do: {"", false}
+  # reduces duplicate headers
+  defp headers_to_map(req_headers) do
+    Enum.reduce(req_headers, %{}, fn {k, v}, acc ->
+      Map.update(acc, k, v, &(&1 <> ", " <> v))
+    end)
+  end
+
+  defp ensure_raw_body_cached(%{private: %{reversed_raw_body: list}} = conn) when is_list(list) do
+    conn
+  end
+
+  defp ensure_raw_body_cached(conn) do
+    drain_raw_body(conn, [], @max_payload_size)
+  end
+
+  defp drain_raw_body(conn, opts, max_bytes, bytes_read \\ 0) do
+    remaining = max(max_bytes - bytes_read, 0)
+    read_opts = Keyword.put_new(opts, :length, min(remaining, 1_048_576))
+
+    case LensWeb.RawBodyReader.read_body(conn, read_opts) do
+      {:ok, _chunk, conn} ->
+        conn
+
+      {:more, chunk, conn} ->
+        new_total = bytes_read + byte_size(chunk)
+
+        if new_total >= max_bytes do
+          put_private(conn, :raw_body_truncated, true)
+        else
+          drain_raw_body(conn, opts, max_bytes, new_total)
+        end
+
+      {:error, reason} ->
+        Logger.warning("Failed reading raw request body", reason: inspect(reason))
+        conn
+    end
+  end
+
+  defp extract_raw_body(nil), do: ""
 
   defp extract_raw_body(chunks) when is_list(chunks) do
-    full_binary = chunks |> Enum.reverse() |> IO.iodata_to_binary()
-
-    if byte_size(full_binary) > @max_payload_size do
-      {binary_part(full_binary, 0, @max_payload_size), true}
-    else
-      {full_binary, false}
-    end
+    chunks |> Enum.reverse() |> IO.iodata_to_binary()
   end
 end

@@ -1,6 +1,11 @@
 defmodule LensWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :lens
 
+  @moduledoc """
+  Front door and security desk for all endpoints, reads JSON and
+  hands to router for sorting.
+  """
+
   # The session will be stored in the cookie and signed,
   # this means its contents can be read but not tampered with.
   # Set :encryption_salt if you would also like to encrypt it.
@@ -43,11 +48,27 @@ defmodule LensWeb.Endpoint do
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
-  plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
-    pass: ["*/*"],
-    body_reader: {LensWeb.RawBodyReader, :read_body, []},
-    json_decoder: Phoenix.json_library()
+  # plug Plug.Parsers,
+  #   parsers: [:urlencoded, :multipart, :json],
+  #   pass: ["*/*"],
+  #   body_reader: {LensWeb.RawBodyReader, :read_body, []},
+  #   json_decoder: Phoenix.json_library()
+
+  plug :maybe_parse_body
+
+  # if start with "webhooks", don't parse and pass directly to router
+  defp maybe_parse_body(%{path_info: ["webhooks" | _]} = conn, _opts), do: conn
+
+  defp maybe_parse_body(conn, _opts) do
+    Plug.Parsers.call(
+      conn,
+      Plug.Parsers.init(
+        parsers: [:urlencoded, :multipart, :json],
+        pass: ["*/*"],
+        json_decoder: Phoenix.json_library()
+      )
+    )
+  end
 
   plug Plug.MethodOverride
   plug Plug.Head
