@@ -9,7 +9,6 @@ defmodule Lens.Inspector.CapturePlug do
 
   alias Lens.Inspector
   alias Lens.Inspector.PayloadParser
-
   @max_payload_size 1_048_576
 
   @behaviour Plug
@@ -37,6 +36,7 @@ defmodule Lens.Inspector.CapturePlug do
     conn = ensure_raw_body_cached(conn)
     raw_body = extract_raw_body(conn.private[:reversed_raw_body])
     truncated? = conn.private[:raw_body_truncated] == true
+    bytes_read = conn.private[:raw_body_bytes_read] || byte_size(raw_body)
 
     parsed_body =
       if truncated? do
@@ -65,7 +65,9 @@ defmodule Lens.Inspector.CapturePlug do
       headers: headers,
       content_type: content_type,
       raw_body: raw_body,
-      parsed_body: parsed_body
+      parsed_body: parsed_body,
+      truncated: truncated?,
+      bytes_read: bytes_read
     }
 
     captured_request =
@@ -100,6 +102,7 @@ defmodule Lens.Inspector.CapturePlug do
         method: conn.method,
         path: conn.request_path,
         truncated: truncated?,
+        bytes_read: bytes_read,
         persisted: not is_nil(captured_request)
       }
     )
@@ -119,24 +122,19 @@ defmodule Lens.Inspector.CapturePlug do
   end
 
   defp ensure_raw_body_cached(conn) do
-    drain_raw_body(conn, [], @max_payload_size)
+    drain_raw_body(conn, [])
   end
 
-  defp drain_raw_body(conn, opts, max_bytes, bytes_read \\ 0) do
-    remaining = max(max_bytes - bytes_read, 0)
-    read_opts = Keyword.put_new(opts, :length, min(remaining, 1_048_576))
-
-    case LensWeb.RawBodyReader.read_body(conn, read_opts) do
+  defp drain_raw_body(conn, opts) do
+    case LensWeb.RawBodyReader.read_body(conn, opts) do
       {:ok, _chunk, conn} ->
         conn
 
-      {:more, chunk, conn} ->
-        new_total = bytes_read + byte_size(chunk)
-
-        if new_total >= max_bytes do
-          put_private(conn, :raw_body_truncated, true)
+      {:more, _chunk, conn} ->
+        if conn.private[:raw_body_truncated] do
+          conn
         else
-          drain_raw_body(conn, opts, max_bytes, new_total)
+          drain_raw_body(conn, opts)
         end
 
       {:error, reason} ->

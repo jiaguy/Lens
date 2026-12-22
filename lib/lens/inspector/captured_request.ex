@@ -20,6 +20,8 @@ defmodule Lens.Inspector.CapturedRequest do
     field :parsed_body, :map
     field :headers, :map, default: %{}
     field :status_code, :integer, default: 200
+    field :truncated, :boolean, default: false
+    field :bytes_read, :integer, default: 0
 
     timestamps(type: :utc_datetime_usec)
   end
@@ -30,7 +32,17 @@ defmodule Lens.Inspector.CapturedRequest do
   # second arg eg %{"method" => "POST", "path" => "/webhooks"}
   def changeset(captured_request \\ %__MODULE__{}, attrs) do
     captured_request
-    |> cast(attrs, [:method, :path, :content_type, :raw_body, :parsed_body, :headers, :status_code])
+    |> cast(attrs, [
+      :method,
+      :path,
+      :content_type,
+      :raw_body,
+      :parsed_body,
+      :headers,
+      :status_code,
+      :truncated,
+      :bytes_read
+    ])
     |> validate_required([:method, :path])
   end
 end
